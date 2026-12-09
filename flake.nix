@@ -35,11 +35,11 @@
   {
     packages.${system}.default = pkgs.stdenv.mkDerivation {
       pname = "kapsule";
-      version = "3.1.0";
+      version = "3.2.0";
       
       src = pkgs.fetchurl {
-        url = "https://github.com/cshah25/kapsule/releases/download/v3.1.0/kapsule_3.1.0_amd64.deb";
-        sha256 = "sha256-8Dk02Dtf10PAFpOo6mf50lel+dTBJB9A0IE9hqtfsSU=";
+        url = "https://github.com/cshah25/kapsule/releases/download/v3.2.0/kapsule_3.2.0_amd64.deb";
+        sha256 = "sha256-JicACOFiqzppp6CwmuMOgajV3IdXt4hq/BBnd0n2HP8=";
       };
 
       nativeBuildInputs = [
