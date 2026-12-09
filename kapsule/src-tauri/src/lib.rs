@@ -6,6 +6,7 @@
 
 mod engine;
 mod exec;
+mod monitor;
 mod vessel;
 mod library;
 
@@ -29,6 +30,8 @@ pub struct AppState {
     pub log_stream: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// Interactive shells, keyed by the engine's exec ID.
     pub exec_sessions: exec::ExecSessions,
+    /// Task pushing container events and live stats to the UI.
+    pub monitor: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl AppState {
@@ -133,6 +136,7 @@ pub fn run() {
             docker_client: Mutex::new(None),
             log_stream: Mutex::new(None),
             exec_sessions: Mutex::new(Default::default()),
+            monitor: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_engine_status, 
@@ -140,7 +144,6 @@ pub fn run() {
             vessel::create_vessel,
             vessel::list_vessels,
             vessel::get_vessels_root,
-            vessel::get_all_vessel_stats,
             vessel::start_vessel,
             vessel::resume_vessel,
             vessel::stop_vessel,
@@ -151,6 +154,7 @@ pub fn run() {
             exec::write_exec,
             exec::resize_exec,
             exec::close_exec,
+            monitor::watch_engine,
             vessel::list_local_images,
             library::search_images,
             library::get_image_tags,

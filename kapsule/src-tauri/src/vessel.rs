@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::{State, ipc::Channel};
-use bollard::container::{Config, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, MemoryStatsStats, StatsOptions, RemoveContainerOptions, LogsOptions};
+use bollard::container::{Config, CreateContainerOptions, InspectContainerOptions, ListContainersOptions, MemoryStatsStats, RemoveContainerOptions, LogsOptions, Stats};
 use bollard::models::{HostConfig, PortBinding};
 use bollard::image::{CreateImageOptions, ListImagesOptions};
 use futures_util::StreamExt;
@@ -381,57 +381,32 @@ pub async fn list_vessels(state: State<'_, AppState>) -> Result<Vec<VesselInfo>,
     Ok(vessels)
 }
 
-#[tauri::command]
-pub async fn get_all_vessel_stats(state: State<'_, AppState>) -> Result<HashMap<String, VesselStats>, String> {
-    let docker = match state.get_client().await {
-        Ok(d) => d,
-        Err(_) => return Ok(HashMap::new()),
+/// Convert one engine stats sample into the figures shown on a vessel card.
+pub fn vessel_stats(stats: &Stats) -> VesselStats {
+    // Exclude reclaimable page cache, as `docker stats` does
+    let inactive_file = match stats.memory_stats.stats {
+        Some(MemoryStatsStats::V1(s)) => s.total_inactive_file,
+        Some(MemoryStatsStats::V2(s)) => s.inactive_file,
+        None => 0,
     };
-    
-    let containers = docker.list_containers(Some(ListContainersOptions::<String> {
-        all: false,
-        ..Default::default()
-    })).await.map_err(|e| e.to_string())?;
+    let mem_usage = stats.memory_stats.usage.unwrap_or(0).saturating_sub(inactive_file) as f64;
+    let mem_limit = stats.memory_stats.limit.unwrap_or(0) as f64;
+    let mem_used_mb = (mem_usage / 1024.0 / 1024.0 * 10.0).round() / 10.0;
+    let mem_limit_mb = (mem_limit / 1024.0 / 1024.0).round();
 
-    let mut result = HashMap::new();
-    let stats_futures: Vec<_> = containers.iter().map(|c| {
-        let docker = docker.clone();
-        let id = c.id.clone().unwrap_or_default();
-        async move {
-            let mut stream = docker.stats(&id, Some(StatsOptions { stream: false, ..Default::default() }));
-            let stats = stream.next().await;
-            (id, stats)
-        }
-    }).collect();
-
-    let stats_results = futures_util::future::join_all(stats_futures).await;
-
-    for (id, stat_res) in stats_results {
-        if let Some(Ok(stats)) = stat_res {
-            // Exclude reclaimable page cache, as `docker stats` does
-            let inactive_file = match stats.memory_stats.stats {
-                Some(MemoryStatsStats::V1(s)) => s.total_inactive_file,
-                Some(MemoryStatsStats::V2(s)) => s.inactive_file,
-                None => 0,
-            };
-            let mem_usage = stats.memory_stats.usage.unwrap_or(0).saturating_sub(inactive_file) as f64;
-            let mem_limit = stats.memory_stats.limit.unwrap_or(0) as f64;
-            let mem_used_mb = (mem_usage / 1024.0 / 1024.0 * 10.0).round() / 10.0;
-            let mem_limit_mb = (mem_limit / 1024.0 / 1024.0).round();
-
-            let cpu_delta = stats.cpu_stats.cpu_usage.total_usage as f64 - stats.precpu_stats.cpu_usage.total_usage as f64;
-            let system_delta = stats.cpu_stats.system_cpu_usage.unwrap_or(0) as f64 - stats.precpu_stats.system_cpu_usage.unwrap_or(0) as f64;
-            // Share of the whole machine (0-100), not `docker stats`' per-core
-            // figure that exceeds 100% on multi-core hosts. Keeps the card's arc,
-            // its label, and the dashboard total consistent.
-            let mut cpu_percent = 0.0;
-            if system_delta > 0.0 && cpu_delta > 0.0 {
-                cpu_percent = ((cpu_delta / system_delta) * 100.0 * 10.0).round() / 10.0;
-            }
-            result.insert(id, VesselStats { cpu_percent, mem_used_mb, mem_limit_mb });
-        }
+    let cpu_delta = stats.cpu_stats.cpu_usage.total_usage as f64 - stats.precpu_stats.cpu_usage.total_usage as f64;
+    let system_delta = stats.cpu_stats.system_cpu_usage.unwrap_or(0) as f64 - stats.precpu_stats.system_cpu_usage.unwrap_or(0) as f64;
+    // Share of the whole machine (0-100), not `docker stats`' per-core
+    // figure that exceeds 100% on multi-core hosts. Keeps the card's arc,
+    // its label, and the dashboard total consistent. The first sample of a
+    // stream has no previous reading, so it reports 0 rather than an average
+    // since the container started.
+    let mut cpu_percent = 0.0;
+    let has_previous = stats.precpu_stats.system_cpu_usage.is_some_and(|u| u > 0);
+    if has_previous && system_delta > 0.0 && cpu_delta > 0.0 {
+        cpu_percent = ((cpu_delta / system_delta) * 100.0 * 10.0).round() / 10.0;
     }
-    Ok(result)
+    VesselStats { cpu_percent, mem_used_mb, mem_limit_mb }
 }
 
 #[tauri::command]

@@ -18,6 +18,13 @@ export interface VesselInfo {
   ports: PublishedPort[];
 }
 
+/** Live resource usage of a running vessel, pushed by the engine monitor. */
+export interface VesselStats {
+  cpu_percent: number;
+  mem_used_mb: number;
+  mem_limit_mb: number;
+}
+
 export interface PublishedPort {
   host_port: number;
   container_port: number;

@@ -12,7 +12,8 @@
   import { uiState } from "$lib/stores/ui.svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
+  import { monitor } from "$lib/stores/monitor.svelte";
+  import { onMount, untrack } from "svelte";
 
   let vessels = $state<VesselInfo[]>([]);
   let isLoading = $state(true);
@@ -27,7 +28,7 @@
   let isDeleting = $state(false);
 
   // Each fetch takes a sequence number; only the newest one may write state.
-  // A slow poll that finishes after a Start/Stop refresh would otherwise
+  // A slow fetch that finishes after a Start/Stop refresh would otherwise
   // overwrite the fresh list with stale data.
   let fetchSeq = 0;
 
@@ -38,74 +39,53 @@
       return;
     }
     const seq = ++fetchSeq;
-
-    let newVessels: VesselInfo[];
     try {
-      newVessels = await invoke<VesselInfo[]>("list_vessels");
-    } catch (err) {
-      if (seq === fetchSeq) {
-        loadError = String(err);
-        isLoading = false;
-      }
-      return;
-    }
-    if (seq !== fetchSeq) return;
-
-    // Preserve existing stats if we have them so they don't flash to 0
-    vessels = newVessels.map(v => {
-      const existing = vessels.find(ev => ev.id === v.id);
-      if (existing) {
-        v.cpu_percent = existing.cpu_percent;
-        v.mem_used_mb = existing.mem_used_mb;
-        v.mem_limit_mb = existing.mem_limit_mb;
-      }
-      return v;
-    });
-    loadError = null;
-    isLoading = false;
-
-    // Lazy load stats for running containers; failures here aren't worth surfacing
-    try {
-      const stats = await invoke<Record<string, {cpu_percent: number, mem_used_mb: number, mem_limit_mb: number}>>("get_all_vessel_stats");
+      const newVessels = await invoke<VesselInfo[]>("list_vessels");
       if (seq !== fetchSeq) return;
-      vessels = vessels.map(v => {
-        if (stats[v.id]) {
-          v.cpu_percent = stats[v.id].cpu_percent;
-          v.mem_used_mb = stats[v.id].mem_used_mb;
-          v.mem_limit_mb = stats[v.id].mem_limit_mb;
-        }
-        return v;
-      });
+      vessels = newVessels;
+      loadError = null;
     } catch (err) {
-      console.error("Failed to fetch vessel stats:", err);
+      if (seq !== fetchSeq) return;
+      loadError = String(err);
     }
+    isLoading = false;
   }
 
-  onMount(() => {
-    // Schedule the next poll only after the previous one finishes, so slow
-    // stats calls (~1-2s each) can't pile up into overlapping requests
-    let stopped = false;
-    let pollTimer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      await fetchVessels();
-      if (!stopped) pollTimer = setTimeout(poll, 3000);
-    }
-    poll();
+  // Events arrive in bursts (create + start, die + stop + destroy), so
+  // coalesce them into one refetch
+  let refetchTimer: ReturnType<typeof setTimeout> | undefined;
+  function scheduleFetch() {
+    clearTimeout(refetchTimer);
+    refetchTimer = setTimeout(fetchVessels, 100);
+  }
 
+  // Refetch when the engine changes or the monitor reports a change.
+  // No polling: the backend pushes container events as they happen.
+  $effect(() => {
+    void $activeEngine;
+    void $engineStatus;
+    void monitor.revision;
+    // A disconnect refetches too, so the failure surfaces in the banner
+    void monitor.connected;
+    untrack(scheduleFetch);
+  });
+
+  onMount(() => {
     const handler = () => fetchVessels();
     document.addEventListener('refresh-vessels', handler);
     return () => {
-      stopped = true;
-      clearTimeout(pollTimer);
+      clearTimeout(refetchTimer);
       document.removeEventListener('refresh-vessels', handler);
     };
   });
 
-  $effect(() => {
-    if ($activeEngine) {
-      fetchVessels();
-    }
-  });
+  /** The vessel list with live stats from the monitor merged in. */
+  const shownVessels = $derived(
+    vessels.map((v) => {
+      const live = v.status === "running" ? monitor.stats[v.id] : undefined;
+      return live ? { ...v, ...live } : v;
+    }),
+  );
 
   // ---------------------------------------------------------------------------
   // Handlers
@@ -191,7 +171,7 @@
   // ---------------------------------------------------------------------------
   const runningCount = $derived(vessels.filter((v) => v.status === "running").length);
   const stoppedCount = $derived(vessels.filter((v) => v.status === "stopped").length);
-  const totalCpu = $derived(vessels.reduce((sum, v) => sum + (v.cpu_percent || 0), 0).toFixed(1));
+  const totalCpu = $derived(shownVessels.reduce((sum, v) => sum + (v.cpu_percent || 0), 0).toFixed(1));
 </script>
 
 <svelte:head>
@@ -270,7 +250,7 @@
       </svg>
       <div class="flex flex-col gap-1 min-w-0">
         <p class="text-xs font-medium text-[var(--color-kap-destruct)]">
-          Couldn't load vessels from <span class="capitalize">{$activeEngine}</span> — is the daemon running? Retrying every few seconds.
+          Couldn't load vessels from <span class="capitalize">{$activeEngine}</span> — is the daemon running? Kapsule reconnects automatically when it's back.
         </p>
         <p class="text-xs font-mono text-[var(--color-kap-text-dim)]" style="word-break: break-word;">{loadError}</p>
       </div>
@@ -296,7 +276,7 @@
   {:else}
     <div class="grid gap-4"
          style="grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));">
-      {#each vessels as vessel (vessel.id)}
+      {#each shownVessels as vessel (vessel.id)}
         <VesselCard
           {vessel}
           onStart={handleStart}

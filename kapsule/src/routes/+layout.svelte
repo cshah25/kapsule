@@ -4,7 +4,7 @@
    *
    * Responsibilities:
    *  1. Import global CSS (app.css)
-   *  2. Run engine auto-detection on mount
+   *  2. Run engine auto-detection on mount, then follow the active engine
    *  3. Render HeaderBar + Sidebar + main content area
    */
   // Bundled rather than fetched from Google Fonts so the app works offline
@@ -19,7 +19,8 @@
   import Sidebar from "$lib/components/Sidebar.svelte";
   import CreateVesselWizard from "$lib/components/CreateVesselWizard.svelte";
   import Toaster from "$lib/components/Toaster.svelte";
-  import { detectEngines } from "$lib/stores/engine";
+  import { activeEngine, detectEngines } from "$lib/stores/engine";
+  import { watchEngine } from "$lib/stores/monitor.svelte";
   import { uiState } from "$lib/stores/ui.svelte";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
@@ -31,6 +32,11 @@
 
   onMount(() => {
     detectEngines();
+  });
+
+  // Follow container events and live stats for whichever engine is active
+  $effect(() => {
+    if ($activeEngine) watchEngine();
   });
 </script>
 
