@@ -5,9 +5,10 @@ Kapsule is a lightweight, high-performance container management engine and graph
 ## Features
 
 - **Intuitive Dashboard**: Monitor running containers, system resource utilization, and recent daemon events in real-time.
-- **Library Management**: Pull, inspect, and manage container images with byte-accurate progress tracking and stream buffering.
+- **Library Management**: Pull images from Docker Hub with byte-accurate progress, see which vessels use each local image and its size on disk, and remove or clean up unused ones.
 - **Vessel Provisioning**: Create and configure new containers (Vessels) with advanced port routing, volume mapping, and environment variable injection.
 - **Interactive Logs**: Stream live execution logs directly from container standard output with integrated auto-scrolling.
+- **Integrated Shell**: Open a terminal inside any running vessel (bash, or sh on minimal images).
 - **Native OS Integration**: Built as a native desktop application with comprehensive system distribution support.
 
 ## Architecture
@@ -77,6 +78,19 @@ make dev
 ```bash
 cd kapsule && npm run tauri dev 
 ```
+
+### Checks
+
+CI runs these on every pull request. Run them from `kapsule/` (inside `nix develop` on NixOS):
+
+```bash
+npm run build                        # the Rust build embeds the built frontend
+(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
+(cd src-tauri && cargo test)         # also regenerates src/lib/bindings
+npm run check
+```
+
+Types shared between Rust and the frontend are generated from the Rust structs by [ts-rs](https://github.com/Aleph-Alpha/ts-rs) into `src/lib/bindings/`. After changing one, run `cargo test` and commit the regenerated files; CI fails if they're out of date. Frontend code calls the backend through the typed wrappers in `src/lib/api.ts` rather than `invoke` directly.
 
 ### Building for Production
 

@@ -67,6 +67,8 @@
         pkg-config
         rustc
         cargo
+        clippy
+        rustfmt
         nodejs
       ];
 
