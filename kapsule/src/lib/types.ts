@@ -34,3 +34,16 @@ export interface PublishedPort {
 
 /** What the terminal overlay shows: a read-only log follow, or an interactive shell. */
 export type TerminalMode = "logs" | "shell";
+
+/** An image stored by the engine (see images.rs). */
+export interface LocalImage {
+  id: string;
+  /** `repo:tag` references; empty for a dangling image. */
+  tags: string[];
+  /** Bytes on disk, including layers shared with other images. */
+  size: number;
+  /** Unix seconds. */
+  created: number;
+  /** Names of vessels created from this image. */
+  used_by: string[];
+}

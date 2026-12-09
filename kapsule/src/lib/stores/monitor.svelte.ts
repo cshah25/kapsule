@@ -2,8 +2,8 @@
  * stores/monitor.svelte.ts — Live container changes and stats pushed from Rust.
  *
  * `watchEngine()` subscribes to the backend monitor (see monitor.rs). Views
- * react to `monitor.revision` to refetch the vessel list, and read live
- * CPU/RAM figures from `monitor.stats`.
+ * react to `monitor.revision` (containers) or `monitor.imageRevision` (images)
+ * to refetch, and read live CPU/RAM figures from `monitor.stats`.
  */
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { VesselStats } from "$lib/types";
@@ -12,6 +12,7 @@ type MonitorEvent =
   | { kind: "connected" }
   | { kind: "disconnected"; reason: string }
   | { kind: "changed"; id: string; action: string; name: string | null; time: number | null }
+  | { kind: "images_changed"; action: string }
   | { kind: "stats"; stats: Record<string, VesselStats> };
 
 /** Actions after which a container no longer has meaningful stats. */
@@ -23,6 +24,8 @@ export const monitor = $state({
   disconnectReason: null as string | null,
   /** Bumped whenever the vessel list may have changed. */
   revision: 0,
+  /** Bumped whenever the local image list may have changed. */
+  imageRevision: 0,
   /** Latest sample per running container, keyed by container ID. */
   stats: {} as Record<string, VesselStats>,
 });
@@ -43,6 +46,7 @@ export async function watchEngine(): Promise<void> {
         monitor.connected = true;
         monitor.disconnectReason = null;
         monitor.revision++;
+        monitor.imageRevision++;
         break;
       case "disconnected":
         monitor.connected = false;
@@ -52,6 +56,9 @@ export async function watchEngine(): Promise<void> {
       case "changed":
         if (ENDED.has(event.action)) delete monitor.stats[event.id];
         monitor.revision++;
+        break;
+      case "images_changed":
+        monitor.imageRevision++;
         break;
       case "stats":
         Object.assign(monitor.stats, event.stats);

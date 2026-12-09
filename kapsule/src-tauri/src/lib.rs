@@ -6,6 +6,7 @@
 
 mod engine;
 mod exec;
+mod images;
 mod monitor;
 mod vessel;
 mod library;
@@ -158,7 +159,11 @@ pub fn run() {
             vessel::list_local_images,
             library::search_images,
             library::get_image_tags,
-            library::pull_image
+            library::pull_image,
+            images::list_images,
+            images::remove_image,
+            images::prune_images,
+            images::images_disk_usage
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

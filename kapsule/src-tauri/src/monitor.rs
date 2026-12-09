@@ -7,6 +7,7 @@
 /// The UI receives:
 ///  - `connected`: (re)subscribed. Anything may have changed meanwhile, so refetch.
 ///  - `changed`: a container was created, started, stopped, removed, …
+///  - `images_changed`: an image was pulled, tagged, removed, …
 ///  - `stats`: the latest sample per running container, batched once a second.
 ///  - `disconnected`: the engine went away. The task keeps retrying with backoff.
 
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bollard::container::{ListContainersOptions, StatsOptions};
+use bollard::models::EventMessageTypeEnum;
 use bollard::system::EventsOptions;
 use bollard::Docker;
 use futures_util::StreamExt;
@@ -44,6 +46,10 @@ pub enum MonitorEvent {
         name: Option<String>,
         /// Unix seconds, as reported by the engine.
         time: Option<i64>,
+    },
+    ImagesChanged {
+        /// The engine's action, e.g. "pull", "tag", "delete".
+        action: String,
     },
     Stats {
         stats: HashMap<String, VesselStats>,
@@ -118,7 +124,7 @@ async fn follow(docker: &Docker, events: &Channel<MonitorEvent>) -> String {
         .map(|d| d.as_secs().saturating_sub(1).to_string())
         .ok();
     let mut filters = HashMap::new();
-    filters.insert("type", vec!["container"]);
+    filters.insert("type", vec!["container", "image"]);
     let mut stream = docker.events(Some(EventsOptions {
         since,
         filters,
@@ -143,6 +149,18 @@ async fn follow(docker: &Docker, events: &Channel<MonitorEvent>) -> String {
             Err(e) => return e.to_string(),
         };
         let (Some(action), Some(actor)) = (msg.action, msg.actor) else { continue };
+
+        if msg.typ == Some(EventMessageTypeEnum::IMAGE) {
+            // Saving or pushing doesn't change what's on disk
+            if matches!(action.as_str(), "save" | "push") {
+                continue;
+            }
+            if events.send(MonitorEvent::ImagesChanged { action }).is_err() {
+                return "The window closed".into();
+            }
+            continue;
+        }
+
         let Some(id) = actor.id else { continue };
         if is_noise(&action) {
             continue;
