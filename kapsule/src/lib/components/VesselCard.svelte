@@ -5,7 +5,7 @@
    * Displays:
    *  - Name, image tag, status badge
    *  - Real-time CPU/RAM meters (animated SVG arcs)
-   *  - Action buttons: Start/Stop/Resume, Logs, Delete
+   *  - Action buttons: Start/Stop/Resume, Logs, Shell (while running), Delete
    */
   import type { VesselInfo } from "$lib/types";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -18,11 +18,12 @@
     onStop?: (id: string) => void;
     onDelete?: (id: string) => void;
     onLogs?: (id: string) => void;
+    onShell?: (id: string) => void;
     /** Set while an action is in flight (e.g. "Stopping…"); disables the actions. */
     busyLabel?: string;
   }
 
-  let { vessel, onStart, onResume, onStop, onDelete, onLogs, busyLabel }: Props = $props();
+  let { vessel, onStart, onResume, onStop, onDelete, onLogs, onShell, busyLabel }: Props = $props();
 
   // ---------------------------------------------------------------------------
   // SVG arc meter helpers
@@ -198,6 +199,21 @@
       </svg>
       Logs
     </button>
+    <!-- An exec needs a running process to join -->
+    {#if vessel.status === "running"}
+      <button
+        id="btn-shell-{vessel.id}"
+        class="btn btn-ghost text-xs py-1 px-2.5 flex-1 justify-center min-w-[70px] disabled:opacity-40"
+        onclick={() => onShell?.(vessel.id)}
+        disabled={!!busyLabel}
+        title="Open a shell inside this vessel"
+      >
+        <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
+        </svg>
+        Shell
+      </button>
+    {/if}
     <button
       id="btn-delete-{vessel.id}"
       class="btn btn-ghost text-xs py-1 px-2 shrink-0 text-[var(--color-kap-destruct)] hover:bg-[color-mix(in_srgb,var(--color-kap-destruct)_15%,transparent)] disabled:opacity-40"

@@ -24,3 +24,6 @@ export interface PublishedPort {
   /** Bound on all interfaces (reachable from the LAN), not just loopback. */
   exposed_lan: boolean;
 }
+
+/** What the terminal overlay shows: a read-only log follow, or an interactive shell. */
+export type TerminalMode = "logs" | "shell";

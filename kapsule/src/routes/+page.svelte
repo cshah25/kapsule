@@ -4,7 +4,7 @@
    *
    * Displays a responsive grid of VesselCards.
    */
-  import type { VesselInfo } from "$lib/types";
+  import type { TerminalMode, VesselInfo } from "$lib/types";
   import VesselCard from "$lib/components/VesselCard.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
   import TerminalOverlay from "$lib/components/TerminalOverlay.svelte";
@@ -19,6 +19,7 @@
   let loadError = $state<string | null>(null);
   let activeTerminalId = $state<string | null>(null);
   let activeTerminalName = $state<string | null>(null);
+  let terminalMode = $state<TerminalMode>("logs");
 
   // Delete confirmation state
   let pendingDeleteId = $state<string | null>(null);
@@ -168,7 +169,8 @@
     pendingDeleteName = null;
   }
 
-  function handleLogs(id: string) {
+  function openTerminal(id: string, mode: TerminalMode) {
+    terminalMode = mode;
     activeTerminalId = id;
     activeTerminalName = nameOf(id);
   }
@@ -301,7 +303,8 @@
           onResume={handleResume}
           onStop={handleStop}
           onDelete={handleDeleteRequest}
-          onLogs={handleLogs}
+          onLogs={(id) => openTerminal(id, "logs")}
+          onShell={(id) => openTerminal(id, "shell")}
           busyLabel={busy[vessel.id]}
         />
       {/each}
@@ -349,5 +352,6 @@
 <TerminalOverlay 
   vesselId={activeTerminalId} 
   vesselName={activeTerminalName}
+  mode={terminalMode}
   onClose={() => activeTerminalId = null}
 />
