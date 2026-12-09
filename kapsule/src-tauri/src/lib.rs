@@ -5,6 +5,7 @@
 /// automatically by `serde`.
 
 mod engine;
+mod exec;
 mod vessel;
 mod library;
 
@@ -26,6 +27,8 @@ pub struct AppState {
     /// Background task following the logs shown in the terminal overlay.
     /// Only one overlay is open at a time, so starting a new stream aborts the old one.
     pub log_stream: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    /// Interactive shells, keyed by the engine's exec ID.
+    pub exec_sessions: exec::ExecSessions,
 }
 
 impl AppState {
@@ -129,6 +132,7 @@ pub fn run() {
             active_engine: Mutex::new(None),
             docker_client: Mutex::new(None),
             log_stream: Mutex::new(None),
+            exec_sessions: Mutex::new(Default::default()),
         })
         .invoke_handler(tauri::generate_handler![
             get_engine_status, 
@@ -143,6 +147,10 @@ pub fn run() {
             vessel::delete_vessel,
             vessel::stream_vessel_logs,
             vessel::stop_vessel_logs,
+            exec::open_exec,
+            exec::write_exec,
+            exec::resize_exec,
+            exec::close_exec,
             vessel::list_local_images,
             library::search_images,
             library::get_image_tags,
