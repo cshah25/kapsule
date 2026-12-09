@@ -19,7 +19,7 @@
   import Sidebar from "$lib/components/Sidebar.svelte";
   import CreateVesselWizard from "$lib/components/CreateVesselWizard.svelte";
   import Toaster from "$lib/components/Toaster.svelte";
-  import { activeEngine, detectEngines } from "$lib/stores/engine";
+  import { engine, detectEngines } from "$lib/stores/engine.svelte";
   import { watchEngine } from "$lib/stores/monitor.svelte";
   import { uiState } from "$lib/stores/ui.svelte";
   import { page } from "$app/state";
@@ -36,7 +36,7 @@
 
   // Follow container events and live stats for whichever engine is active
   $effect(() => {
-    if ($activeEngine) watchEngine();
+    if (engine.active) watchEngine();
   });
 </script>
 

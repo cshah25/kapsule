@@ -5,15 +5,9 @@
  * react to `monitor.revision` (containers) or `monitor.imageRevision` (images)
  * to refetch, and read live CPU/RAM figures from `monitor.stats`.
  */
-import { Channel, invoke } from "@tauri-apps/api/core";
-import type { VesselStats } from "$lib/types";
-
-type MonitorEvent =
-  | { kind: "connected" }
-  | { kind: "disconnected"; reason: string }
-  | { kind: "changed"; id: string; action: string; name: string | null; time: number | null }
-  | { kind: "images_changed"; action: string }
-  | { kind: "stats"; stats: Record<string, VesselStats> };
+import { Channel } from "@tauri-apps/api/core";
+import * as api from "$lib/api";
+import type { MonitorEvent, VesselStats } from "$lib/types";
 
 /** Actions after which a container no longer has meaningful stats. */
 const ENDED = new Set(["die", "died", "destroy", "remove"]);
@@ -67,7 +61,7 @@ export async function watchEngine(): Promise<void> {
   };
 
   try {
-    await invoke("watch_engine", { onEvent: channel });
+    await api.watchEngine(channel);
   } catch (err) {
     console.error("Failed to start the engine monitor:", err);
   }

@@ -1,18 +1,20 @@
-/// lib.rs — Kapsule Tauri application entry point
-///
-/// All Tauri commands exposed to the Svelte frontend are registered here.
-/// Heavy async work is dispatched via Tokio; results are serialised to JSON
-/// automatically by `serde`.
+//! lib.rs — Kapsule Tauri application entry point
+//!
+//! All Tauri commands exposed to the Svelte frontend are registered here.
+//! Heavy async work is dispatched via Tokio; results are serialised to JSON
+//! automatically by `serde`.
 
 mod engine;
+mod error;
 mod exec;
 mod images;
+mod library;
 mod monitor;
 mod vessel;
-mod library;
 
-use engine::{detect_engines, Engine, EngineStatus};
 use bollard::Docker;
+use engine::{detect_engines, Engine, EngineStatus};
+use error::{ErrorKind, KapsuleError, Result};
 use tauri::State;
 use tokio::sync::Mutex;
 
@@ -38,7 +40,7 @@ pub struct AppState {
 impl AppState {
     /// Get the cached Docker client, or create and cache a new one.
     /// This avoids re-probing sockets and re-pinging on every Tauri command.
-    pub async fn get_client(&self) -> Result<Docker, String> {
+    pub async fn get_client(&self) -> Result<Docker> {
         // Fast path: return cached client
         {
             let lock = self.docker_client.lock().await;
@@ -47,10 +49,15 @@ impl AppState {
             }
         }
         // Slow path: create new connection
-        let engine = self.active_engine.lock().await.clone()
-            .ok_or("No active engine selected")?;
-        let client = engine::connect(engine).await
-            .ok_or("Failed to connect to container engine")?;
+        let engine = (*self.active_engine.lock().await).ok_or_else(|| {
+            KapsuleError::new(ErrorKind::NoEngine, "No container engine is selected")
+        })?;
+        let client = engine::connect(engine).await.ok_or_else(|| {
+            KapsuleError::new(
+                ErrorKind::EngineUnreachable,
+                format!("Can't reach {} — is the daemon running?", engine.label()),
+            )
+        })?;
         // Cache for next time
         {
             let mut lock = self.docker_client.lock().await;
@@ -67,7 +74,7 @@ impl AppState {
 /// Probe for available container engines and return their status.
 /// Called at startup and again whenever the user asks to retry detection.
 #[tauri::command]
-async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, String> {
+async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus> {
     let mut status = detect_engines().await;
     let available = |e: Engine| match e {
         Engine::Podman => status.podman_available,
@@ -98,14 +105,17 @@ async fn get_engine_status(state: State<'_, AppState>) -> Result<EngineStatus, S
 /// Switch the active engine.  Frontend passes `"podman"` or `"docker"`.
 /// Verifies the engine is actually reachable before committing the switch.
 #[tauri::command]
-async fn set_engine(
-    state: State<'_, AppState>,
-    engine: Engine,
-) -> Result<(), String> {
+async fn set_engine(state: State<'_, AppState>, engine: Engine) -> Result<()> {
     // Verify and get client in one step
-    let client = engine::connect(engine)
-        .await
-        .ok_or_else(|| format!("{:?} is not reachable — is the daemon running?", engine))?;
+    let client = engine::connect(engine).await.ok_or_else(|| {
+        KapsuleError::new(
+            ErrorKind::EngineUnreachable,
+            format!(
+                "{} is not reachable — is the daemon running?",
+                engine.label()
+            ),
+        )
+    })?;
 
     // Update engine
     let mut engine_lock = state.active_engine.lock().await;
@@ -140,8 +150,8 @@ pub fn run() {
             monitor: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
-            get_engine_status, 
-            set_engine, 
+            get_engine_status,
+            set_engine,
             vessel::create_vessel,
             vessel::list_vessels,
             vessel::get_vessels_root,

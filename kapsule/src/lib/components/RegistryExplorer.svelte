@@ -2,25 +2,12 @@
   /**
    * RegistryExplorer.svelte — Search Docker Hub, pick a tag and pull it.
    */
-  import { invoke, Channel } from "@tauri-apps/api/core";
+  import { Channel } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
+  import type { PullProgress, SearchResult } from "$lib/types";
   import { onMount } from "svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import { openWizard } from "$lib/stores/ui.svelte";
-
-  interface SearchResult {
-    repo_name: string;
-    short_description: string;
-    star_count: number;
-    is_official: boolean;
-  }
-
-  interface PullProgress {
-    id?: string;
-    status: string;
-    progress: string;
-    current?: number;
-    total?: number;
-  }
 
   let query = $state("");
   let searching = $state(false);
@@ -85,7 +72,7 @@
     selectedImage = null;
     tags = [];
     try {
-      results = await invoke<SearchResult[]>("search_images", { query: query.trim() });
+      results = await api.searchImages(query.trim());
     } catch (err) {
       toast.error(`Search failed: ${err}`);
     } finally {
@@ -100,7 +87,7 @@
     tags = [];
     selectedTag = "latest";
     try {
-      tags = await invoke<string[]>("get_image_tags", { image: repo_name });
+      tags = await api.getImageTags(repo_name);
       if (!tags.includes("latest") && tags.length > 0) {
         selectedTag = tags[0];
       }
@@ -136,12 +123,12 @@
     const imageToPull = `${selectedImage}:${selectedTag}`;
     try {
       // Resolves only once the pull has actually finished
-      await invoke("pull_image", { image: imageToPull, onMessage: channel });
+      await api.pullImage(imageToPull, channel);
       forceComplete = true;
       pulledImage = imageToPull;
       toast.success(`Pulled ${imageToPull}`);
     } catch (err) {
-      pullLog = [...pullLog, { status: String(err), progress: "" }];
+      pullLog = [...pullLog, { id: null, status: String(err), progress: "", current: null, total: null }];
       toast.error(String(err));
     } finally {
       pulling = false;

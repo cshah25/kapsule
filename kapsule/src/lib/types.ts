@@ -1,49 +1,29 @@
 /**
- * types.ts — Shared TypeScript types for Kapsule.
+ * types.ts — Types shared between the Tauri backend and the Svelte frontend.
  *
- * Single source of truth for data structures passed between
- * the Tauri backend and the Svelte frontend.
+ * Everything crossing the IPC boundary is generated from the Rust structs by
+ * ts-rs into ./bindings (run `cargo test` in src-tauri after changing them).
+ * This file re-exports those and adds the few frontend-only types.
  */
 
-export type VesselStatus = "running" | "paused" | "restarting" | "stopped" | "error";
-
-export interface VesselInfo {
-  id: string;
-  name: string;
-  image: string;
-  status: VesselStatus;
-  cpu_percent: number;
-  mem_used_mb: number;
-  mem_limit_mb: number;
-  ports: PublishedPort[];
-}
-
-/** Live resource usage of a running vessel, pushed by the engine monitor. */
-export interface VesselStats {
-  cpu_percent: number;
-  mem_used_mb: number;
-  mem_limit_mb: number;
-}
-
-export interface PublishedPort {
-  host_port: number;
-  container_port: number;
-  /** Bound on all interfaces (reachable from the LAN), not just loopback. */
-  exposed_lan: boolean;
-}
+export type { CreateVesselPayload } from "./bindings/CreateVesselPayload";
+export type { Engine } from "./bindings/Engine";
+export type { EngineStatus } from "./bindings/EngineStatus";
+export type { EnvVar } from "./bindings/EnvVar";
+export type { ErrorKind } from "./bindings/ErrorKind";
+export type { ExecExit } from "./bindings/ExecExit";
+export type { KapsuleError } from "./bindings/KapsuleError";
+export type { LocalImage } from "./bindings/LocalImage";
+export type { MonitorEvent } from "./bindings/MonitorEvent";
+export type { MountMapping } from "./bindings/MountMapping";
+export type { PortMapping } from "./bindings/PortMapping";
+export type { PruneReport } from "./bindings/PruneReport";
+export type { PublishedPort } from "./bindings/PublishedPort";
+export type { PullProgress } from "./bindings/PullProgress";
+export type { SearchResult } from "./bindings/SearchResult";
+export type { VesselInfo } from "./bindings/VesselInfo";
+export type { VesselStats } from "./bindings/VesselStats";
+export type { VesselStatus } from "./bindings/VesselStatus";
 
 /** What the terminal overlay shows: a read-only log follow, or an interactive shell. */
 export type TerminalMode = "logs" | "shell";
-
-/** An image stored by the engine (see images.rs). */
-export interface LocalImage {
-  id: string;
-  /** `repo:tag` references; empty for a dangling image. */
-  tags: string[];
-  /** Bytes on disk, including layers shared with other images. */
-  size: number;
-  /** Unix seconds. */
-  created: number;
-  /** Names of vessels created from this image. */
-  used_by: string[];
-}

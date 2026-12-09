@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
   import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { uiState } from "$lib/stores/ui.svelte";
@@ -70,7 +70,7 @@
 
   async function fetchImages() {
     try {
-      localImages = await invoke<string[]>("list_local_images");
+      localImages = await api.listLocalImageTags();
       if (localImages.length > 0 && !form.image) {
         form.image = localImages[0];
       }
@@ -91,12 +91,12 @@
 
     isSubmitting = true;
     try {
-      await invoke("create_vessel", { payload: form });
+      await api.createVessel(form);
       onSuccess();
       onClose();
       resetForm();
-    } catch (err: any) {
-      errorMsg = err.toString();
+    } catch (err) {
+      errorMsg = String(err);
     } finally {
       isSubmitting = false;
     }

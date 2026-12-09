@@ -1,0 +1,6 @@
+# ts-rs: TypeScript bindings for types shared with the frontend.
+# `cargo test` writes them to src/lib/bindings; CI fails if they're stale.
+[env]
+TS_RS_EXPORT_DIR = { value = "../src/lib/bindings", relative = true }
+# Every i64 we send (sizes, timestamps, exit codes) fits in a JS number
+TS_RS_LARGE_INT = "number"

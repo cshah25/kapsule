@@ -1,11 +1,13 @@
-use serde::{Deserialize, Serialize};
-use reqwest::Client;
-use tauri::{State, ipc::Channel};
+use crate::error::{ErrorKind, KapsuleError, Result};
+use crate::AppState;
 use bollard::image::CreateImageOptions;
 use futures_util::StreamExt;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::time::Duration;
-use crate::AppState;
+use tauri::{ipc::Channel, State};
+use ts_rs::TS;
 
 /// Shared HTTP client for Docker Hub requests (keeps the connection pool warm).
 fn hub_client() -> &'static Client {
@@ -18,7 +20,8 @@ fn hub_client() -> &'static Client {
     })
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, TS)]
+#[ts(export)]
 pub struct SearchResult {
     pub repo_name: String,
     pub short_description: String,
@@ -42,24 +45,26 @@ struct DockerHubSearchResult {
 }
 
 #[tauri::command]
-pub async fn search_images(query: String) -> Result<Vec<SearchResult>, String> {
+pub async fn search_images(query: String) -> Result<Vec<SearchResult>> {
     if query.is_empty() {
         return Ok(vec![]);
     }
-    
+
     let res = hub_client()
         .get("https://hub.docker.com/v2/search/repositories/")
         .query(&[("query", query.as_str()), ("page_size", "24")])
         .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    
+        .await?;
+
     if !res.status().is_success() {
-        return Err(format!("Search failed: {}", res.status()));
+        return Err(KapsuleError::new(
+            ErrorKind::Network,
+            format!("Search failed: {}", res.status()),
+        ));
     }
-    
-    let data: DockerHubSearchResponse = res.json().await.map_err(|e| e.to_string())?;
-    
+
+    let data: DockerHubSearchResponse = res.json().await?;
+
     let mut results = vec![];
     for r in data.results {
         results.push(SearchResult {
@@ -69,7 +74,7 @@ pub async fn search_images(query: String) -> Result<Vec<SearchResult>, String> {
             is_official: r.is_official,
         });
     }
-    
+
     Ok(results)
 }
 
@@ -84,11 +89,11 @@ struct DockerHubTag {
 }
 
 #[tauri::command]
-pub async fn get_image_tags(image: String) -> Result<Vec<String>, String> {
+pub async fn get_image_tags(image: String) -> Result<Vec<String>> {
     let mut parts = image.split('/');
     let mut namespace = "library";
     let repo;
-    
+
     let first = parts.next().unwrap_or_default();
     if let Some(second) = parts.next() {
         namespace = first;
@@ -96,21 +101,33 @@ pub async fn get_image_tags(image: String) -> Result<Vec<String>, String> {
     } else {
         repo = first;
     }
-    
-    let url = format!("https://hub.docker.com/v2/repositories/{}/{}/tags?page_size=100", namespace, repo);
-    let res = hub_client().get(&url).send().await.map_err(|e| e.to_string())?;
-    
+
+    let url = format!(
+        "https://hub.docker.com/v2/repositories/{}/{}/tags?page_size=100",
+        namespace, repo
+    );
+    let res = hub_client().get(&url).send().await?;
+
     if !res.status().is_success() {
-        return Err(format!("Failed to fetch tags: {}", res.status()));
+        let kind = if res.status() == reqwest::StatusCode::NOT_FOUND {
+            ErrorKind::NotFound
+        } else {
+            ErrorKind::Network
+        };
+        return Err(KapsuleError::new(
+            kind,
+            format!("Failed to fetch tags: {}", res.status()),
+        ));
     }
-    
-    let data: DockerHubTagsResponse = res.json().await.map_err(|e| e.to_string())?;
+
+    let data: DockerHubTagsResponse = res.json().await?;
     let tags = data.results.into_iter().map(|t| t.name).collect();
-    
+
     Ok(tags)
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, TS)]
+#[ts(export)]
 pub struct PullProgress {
     pub id: Option<String>,
     pub status: String,
@@ -127,17 +144,21 @@ pub async fn pull_image(
     state: State<'_, AppState>,
     image: String,
     on_message: Channel<PullProgress>,
-) -> Result<(), String> {
+) -> Result<()> {
     let docker = state.get_client().await?;
 
-    let mut stream = docker.create_image(Some(CreateImageOptions {
-        from_image: image,
-        ..Default::default()
-    }), None, None);
+    let mut stream = docker.create_image(
+        Some(CreateImageOptions {
+            from_image: image,
+            ..Default::default()
+        }),
+        None,
+        None,
+    );
 
     while let Some(info_result) = stream.next().await {
         // Registry errors (missing tag, auth, …) arrive here as DockerStreamError
-        let info = info_result.map_err(|e| format!("Pull failed: {}", e))?;
+        let info = info_result.map_err(|e| KapsuleError::from(e).context("Pull failed"))?;
         let (current, total) = info
             .progress_detail
             .map(|d| (d.current, d.total))

@@ -1,10 +1,10 @@
-/// exec.rs — Interactive shell sessions inside running vessels
-///
-/// A session is a TTY exec (`docker exec -it`) whose output is streamed to the
-/// webview as raw bytes, so xterm.js receives exactly what the PTY produced
-/// (escape sequences and multi-byte UTF-8 split across chunks included).
-/// Keystrokes come back through `write_exec`, and `resize_exec` keeps the
-/// PTY's size in step with the terminal widget.
+//! exec.rs — Interactive shell sessions inside running vessels
+//!
+//! A session is a TTY exec (`docker exec -it`) whose output is streamed to the
+//! webview as raw bytes, so xterm.js receives exactly what the PTY produced
+//! (escape sequences and multi-byte UTF-8 split across chunks included).
+//! Keystrokes come back through `write_exec`, and `resize_exec` keeps the
+//! PTY's size in step with the terminal widget.
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -18,6 +18,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
 
+use crate::error::{ErrorKind, KapsuleError, Result};
 use crate::AppState;
 
 /// Prefer bash when the image has it; fall back to POSIX sh (Alpine, BusyBox).
@@ -39,7 +40,8 @@ pub struct ExecSession {
 pub type ExecSessions = Mutex<HashMap<String, Arc<ExecSession>>>;
 
 /// Sent once on `on_exit` when the shell ends on its own.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export)]
 pub struct ExecExit {
     /// The shell's exit code, if the engine reported one.
     pub code: Option<i64>,
@@ -58,7 +60,7 @@ pub async fn open_exec(
     rows: u16,
     on_output: Channel<InvokeResponseBody>,
     on_exit: Channel<ExecExit>,
-) -> Result<String, String> {
+) -> Result<String> {
     let docker = state.get_client().await?;
 
     let exec = docker
@@ -75,11 +77,11 @@ pub async fn open_exec(
             },
         )
         .await
-        .map_err(|e| match e {
-            bollard::errors::Error::DockerResponseServerError { status_code: 409, .. } => {
-                "The vessel is not running".to_string()
+        .map_err(|e| match KapsuleError::from(e) {
+            e if e.kind == ErrorKind::NotRunning => {
+                KapsuleError::new(ErrorKind::NotRunning, "The vessel is not running")
             }
-            e => format!("Could not start a shell: {}", e),
+            e => e.context("Could not start a shell"),
         })?;
     let exec_id = exec.id;
 
@@ -93,16 +95,25 @@ pub async fn open_exec(
             }),
         )
         .await
-        .map_err(|e| format!("Could not attach to the shell: {}", e))?;
+        .map_err(|e| KapsuleError::from(e).context("Could not attach to the shell"))?;
 
     let StartExecResults::Attached { mut output, input } = started else {
-        return Err("The engine started the shell detached".into());
+        return Err(KapsuleError::new(
+            ErrorKind::Engine,
+            "The engine started the shell detached",
+        ));
     };
 
     // Size the PTY before the first prompt is drawn. The engine rejects a
     // resize until the process exists, so a failure here is not fatal.
     let _ = docker
-        .resize_exec(&exec_id, ResizeExecOptions { height: rows, width: cols })
+        .resize_exec(
+            &exec_id,
+            ResizeExecOptions {
+                height: rows,
+                width: cols,
+            },
+        )
         .await;
 
     // Hold the map lock across spawn + insert: a shell that exits at once
@@ -131,7 +142,11 @@ pub async fn open_exec(
                 .ok()
                 .and_then(|info| info.exit_code);
             let _ = on_exit.send(ExecExit { code });
-            app.state::<AppState>().exec_sessions.lock().await.remove(&exec_id);
+            app.state::<AppState>()
+                .exec_sessions
+                .lock()
+                .await
+                .remove(&exec_id);
         })
     };
     sessions.insert(
@@ -148,24 +163,18 @@ pub async fn open_exec(
 
 /// Send keystrokes (or pasted text) to a shell.
 #[tauri::command]
-pub async fn write_exec(
-    state: State<'_, AppState>,
-    session: String,
-    data: String,
-) -> Result<(), String> {
+pub async fn write_exec(state: State<'_, AppState>, session: String, data: String) -> Result<()> {
     let session = state
         .exec_sessions
         .lock()
         .await
         .get(&session)
         .cloned()
-        .ok_or("This shell session has ended")?;
+        .ok_or_else(|| KapsuleError::new(ErrorKind::NotFound, "This shell session has ended"))?;
     let mut input = session.input.lock().await;
-    input
-        .write_all(data.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    input.flush().await.map_err(|e| e.to_string())
+    input.write_all(data.as_bytes()).await?;
+    input.flush().await?;
+    Ok(())
 }
 
 /// Resize a shell's PTY to match the terminal widget.
@@ -175,15 +184,21 @@ pub async fn resize_exec(
     session: String,
     cols: u16,
     rows: u16,
-) -> Result<(), String> {
+) -> Result<()> {
     if cols == 0 || rows == 0 {
         return Ok(()); // Hidden or not yet laid out
     }
     let docker = state.get_client().await?;
     docker
-        .resize_exec(&session, ResizeExecOptions { height: rows, width: cols })
-        .await
-        .map_err(|e| e.to_string())
+        .resize_exec(
+            &session,
+            ResizeExecOptions {
+                height: rows,
+                width: cols,
+            },
+        )
+        .await?;
+    Ok(())
 }
 
 /// End a shell session from the UI.
@@ -192,7 +207,7 @@ pub async fn resize_exec(
 /// connection, which hangs up the PTY. On Docker this ends the session even
 /// with a full-screen program (vim) in the foreground.
 #[tauri::command]
-pub async fn close_exec(state: State<'_, AppState>, session: String) -> Result<(), String> {
+pub async fn close_exec(state: State<'_, AppState>, session: String) -> Result<()> {
     let Some(session) = state.exec_sessions.lock().await.remove(&session) else {
         return Ok(()); // Already ended on its own
     };

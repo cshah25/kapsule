@@ -2,16 +2,16 @@
   /**
    * settings/+page.svelte — Application settings (placeholder)
    */
-  import { engineStatus, activeEngine, engineLoading, detectEngines } from "$lib/stores/engine";
+  import { engine, detectEngines } from "$lib/stores/engine.svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { invoke } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
   import { onMount } from "svelte";
 
   let appVersion = $state("Loading...");
   let vesselsRoot = $state<string | null>(null);
 
   onMount(async () => {
-    invoke<string | null>("get_vessels_root")
+    api.getVesselsRoot()
       .then((root) => (vesselsRoot = root))
       .catch((e) => console.error("Failed to get vessels root:", e));
     try {
@@ -33,16 +33,16 @@
   <section class="flex flex-col gap-2">
     <div class="flex items-center justify-between">
       <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--color-kap-muted)]">Container Engine</h2>
-      <button class="btn btn-ghost text-xs py-1 px-2.5" onclick={detectEngines} disabled={$engineLoading}
+      <button class="btn btn-ghost text-xs py-1 px-2.5" onclick={detectEngines} disabled={engine.loading}
               title="Probe the Podman and Docker sockets again">
-        {$engineLoading ? "Detecting…" : "Re-detect engines"}
+        {engine.loading ? "Detecting…" : "Re-detect engines"}
       </button>
     </div>
     <div class="kap-card p-4 flex flex-col gap-3">
       <div class="flex items-center justify-between text-sm">
         <span class="text-[var(--color-kap-text-dim)]">Active engine</span>
-        <span class="font-medium capitalize {$activeEngine ? 'text-[var(--color-kap-accent)]' : 'text-[var(--color-kap-muted)]'}">
-          {$activeEngine ?? "None detected"}
+        <span class="font-medium capitalize {engine.active ? 'text-[var(--color-kap-accent)]' : 'text-[var(--color-kap-muted)]'}">
+          {engine.active ?? "None detected"}
         </span>
       </div>
       <p class="text-xs text-[var(--color-kap-muted)] -mt-1">
@@ -51,13 +51,13 @@
       <div class="flex items-center justify-between text-sm">
         <span class="text-[var(--color-kap-text-dim)]">Podman socket</span>
         <span class="font-mono text-xs text-[var(--color-kap-muted)] truncate max-w-48">
-          {$engineStatus?.podman_socket ?? "—"}
+          {engine.status?.podman_socket ?? "—"}
         </span>
       </div>
       <div class="flex items-center justify-between text-sm">
         <span class="text-[var(--color-kap-text-dim)]">Docker socket</span>
         <span class="font-mono text-xs text-[var(--color-kap-muted)] truncate max-w-48">
-          {$engineStatus?.docker_socket ?? "—"}
+          {engine.status?.docker_socket ?? "—"}
         </span>
       </div>
     </div>

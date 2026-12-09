@@ -1,4 +1,4 @@
-// $lib barrel export — re-export commonly used stores and components.
+// $lib barrel export — re-export commonly used stores.
 
-export { engineStatus, activeEngine, engineLoading, engineError, detectEngines, switchEngine } from "./stores/engine";
-export type { Engine, EngineStatus } from "./stores/engine";
+export { engine, detectEngines, switchEngine } from "./stores/engine.svelte";
+export type { Engine, EngineStatus } from "./types";

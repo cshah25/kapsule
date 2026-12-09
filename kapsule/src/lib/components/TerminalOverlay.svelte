@@ -8,9 +8,10 @@
   import { onDestroy } from "svelte";
   import { Terminal } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
-  import { Channel, invoke } from "@tauri-apps/api/core";
+  import { Channel } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
   import "@xterm/xterm/css/xterm.css";
-  import type { TerminalMode } from "$lib/types";
+  import type { ExecExit, TerminalMode } from "$lib/types";
 
   interface Props {
     vesselId: string | null;
@@ -75,9 +76,9 @@
     resizeObserver = null;
 
     if (openMode === "logs") {
-      invoke("stop_vessel_logs").catch((err) => console.error("Failed to stop log stream:", err));
+      api.stopVesselLogs().catch((err) => console.error("Failed to stop log stream:", err));
     } else if (openMode === "shell" && sessionId) {
-      invoke("close_exec", { session: sessionId }).catch((err) =>
+      api.closeExec(sessionId).catch((err) =>
         console.error("Failed to close shell:", err),
       );
     }
@@ -105,7 +106,7 @@
     };
 
     try {
-      await invoke("stream_vessel_logs", { id, onMessage: channel });
+      await api.streamVesselLogs(id, channel);
     } catch (err) {
       if (gen === generation) {
         console.error("Log stream error:", err);
@@ -132,7 +133,7 @@
       const chunk = pendingInput;
       pendingInput = "";
       try {
-        await invoke("write_exec", { session: sessionId, data: chunk });
+        await api.writeExec(sessionId, chunk);
       } catch (err) {
         console.error("Failed to write to shell:", err);
         pendingInput = "";
@@ -170,7 +171,7 @@
     term.onData(sendInput);
     term.onResize(({ cols, rows }) => {
       if (sessionId) {
-        invoke("resize_exec", { session: sessionId, cols, rows }).catch(() => {});
+        api.resizeExec(sessionId, cols, rows).catch(() => {});
       }
     });
   }
@@ -186,7 +187,7 @@
       term?.write(new Uint8Array(buf));
     };
 
-    const exit = new Channel<{ code: number | null }>();
+    const exit = new Channel<ExecExit>();
     exit.onmessage = ({ code }) => {
       if (gen !== generation) return;
       exited = true;
@@ -197,16 +198,10 @@
     };
 
     try {
-      const sid = await invoke<string>("open_exec", {
-        id,
-        cols: term.cols,
-        rows: term.rows,
-        onOutput: output,
-        onExit: exit,
-      });
+      const sid = await api.openExec(id, term.cols, term.rows, output, exit);
       if (gen !== generation) {
         // Closed while the shell was starting
-        invoke("close_exec", { session: sid }).catch(() => {});
+        api.closeExec(sid).catch(() => {});
         return;
       }
       if (!exited) sessionId = sid;

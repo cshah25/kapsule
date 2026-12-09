@@ -1,15 +1,15 @@
-/// monitor.rs — Push container changes and live stats to the UI
-///
-/// Instead of the dashboard polling `list_vessels` and one-shot stats every
-/// few seconds, one background task follows the engine's event stream and
-/// keeps a streaming stats subscription open for each running container.
-///
-/// The UI receives:
-///  - `connected`: (re)subscribed. Anything may have changed meanwhile, so refetch.
-///  - `changed`: a container was created, started, stopped, removed, …
-///  - `images_changed`: an image was pulled, tagged, removed, …
-///  - `stats`: the latest sample per running container, batched once a second.
-///  - `disconnected`: the engine went away. The task keeps retrying with backoff.
+//! monitor.rs — Push container changes and live stats to the UI
+//!
+//! Instead of the dashboard polling `list_vessels` and one-shot stats every
+//! few seconds, one background task follows the engine's event stream and
+//! keeps a streaming stats subscription open for each running container.
+//!
+//! The UI receives:
+//!  - `connected`: (re)subscribed. Anything may have changed meanwhile, so refetch.
+//!  - `changed`: a container was created, started, stopped, removed, …
+//!  - `images_changed`: an image was pulled, tagged, removed, …
+//!  - `stats`: the latest sample per running container, batched once a second.
+//!  - `disconnected`: the engine went away. The task keeps retrying with backoff.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -32,8 +32,9 @@ use crate::AppState;
 const STATS_FLUSH: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
 pub enum MonitorEvent {
     Connected,
     Disconnected {
@@ -63,7 +64,7 @@ pub async fn watch_engine(
     app: AppHandle,
     state: State<'_, AppState>,
     on_event: Channel<MonitorEvent>,
-) -> Result<(), String> {
+) -> crate::error::Result<()> {
     let handle = tauri::async_runtime::spawn(supervise(app, on_event));
     if let Some(prev) = state.monitor.lock().await.replace(handle) {
         prev.abort();
@@ -92,7 +93,7 @@ async fn supervise(app: AppHandle, events: Channel<MonitorEvent>) {
                 *state.docker_client.lock().await = None;
                 reason
             }
-            Err(e) => e,
+            Err(e) => e.message,
         };
         eprintln!("[kapsule] Monitor disconnected: {}", reason);
         if events.send(MonitorEvent::Disconnected { reason }).is_err() {
@@ -107,8 +108,16 @@ async fn supervise(app: AppHandle, events: Channel<MonitorEvent>) {
 /// shells generate exec_* events, so these would otherwise cause refetches.
 fn is_noise(action: &str) -> bool {
     const PREFIXES: [&str; 10] = [
-        "exec_", "attach", "detach", "resize", "top", "archive-path",
-        "extract-to-dir", "export", "copy", "health_status",
+        "exec_",
+        "attach",
+        "detach",
+        "resize",
+        "top",
+        "archive-path",
+        "extract-to-dir",
+        "export",
+        "copy",
+        "health_status",
     ];
     PREFIXES.iter().any(|p| action.starts_with(p))
 }
@@ -139,7 +148,10 @@ async fn follow(docker: &Docker, events: &Channel<MonitorEvent>) -> String {
         }))
         .await
     {
-        Ok(running) => running.into_iter().filter_map(|c| c.id).for_each(|id| stats.watch(id)),
+        Ok(running) => running
+            .into_iter()
+            .filter_map(|c| c.id)
+            .for_each(|id| stats.watch(id)),
         Err(e) => return e.to_string(),
     }
 
@@ -148,7 +160,9 @@ async fn follow(docker: &Docker, events: &Channel<MonitorEvent>) -> String {
             Ok(msg) => msg,
             Err(e) => return e.to_string(),
         };
-        let (Some(action), Some(actor)) = (msg.action, msg.actor) else { continue };
+        let (Some(action), Some(actor)) = (msg.action, msg.actor) else {
+            continue;
+        };
 
         if msg.typ == Some(EventMessageTypeEnum::IMAGE) {
             // Saving or pushing doesn't change what's on disk
@@ -175,7 +189,12 @@ async fn follow(docker: &Docker, events: &Channel<MonitorEvent>) -> String {
         }
 
         let name = actor.attributes.and_then(|mut a| a.remove("name"));
-        let changed = MonitorEvent::Changed { id, action, name, time: msg.time };
+        let changed = MonitorEvent::Changed {
+            id,
+            action,
+            name,
+            time: msg.time,
+        };
         if events.send(changed).is_err() {
             return "The window closed".into();
         }
@@ -204,13 +223,20 @@ impl StatsStreams {
                 loop {
                     tick.tick().await;
                     let batch = std::mem::take(&mut *latest.lock().unwrap());
-                    if !batch.is_empty() && events.send(MonitorEvent::Stats { stats: batch }).is_err() {
+                    if !batch.is_empty()
+                        && events.send(MonitorEvent::Stats { stats: batch }).is_err()
+                    {
                         return;
                     }
                 }
             });
         }
-        Self { docker, tasks, streams: HashMap::new(), latest }
+        Self {
+            docker,
+            tasks,
+            streams: HashMap::new(),
+            latest,
+        }
     }
 
     fn watch(&mut self, id: String) {
@@ -223,9 +249,18 @@ impl StatsStreams {
         let latest = self.latest.clone();
         let key = id.clone();
         let handle = self.tasks.spawn(async move {
-            let mut samples = docker.stats(&key, Some(StatsOptions { stream: true, one_shot: false }));
+            let mut samples = docker.stats(
+                &key,
+                Some(StatsOptions {
+                    stream: true,
+                    one_shot: false,
+                }),
+            );
             while let Some(Ok(sample)) = samples.next().await {
-                latest.lock().unwrap().insert(key.clone(), vessel_stats(&sample));
+                latest
+                    .lock()
+                    .unwrap()
+                    .insert(key.clone(), vessel_stats(&sample));
             }
         });
         self.streams.insert(id, handle);
@@ -236,5 +271,45 @@ impl StatsStreams {
             handle.abort();
         }
         self.latest.lock().unwrap().remove(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn our_own_shells_dont_trigger_refetches() {
+        // Docker appends the command to exec actions
+        assert!(is_noise("exec_create: /bin/sh -c bash"));
+        assert!(is_noise("exec_start: /bin/sh"));
+        assert!(is_noise("exec_die"));
+        assert!(is_noise("health_status: healthy"));
+        assert!(is_noise("resize"));
+    }
+
+    #[test]
+    fn lifecycle_events_get_through() {
+        for action in [
+            "create", "start", "die", "died", "stop", "destroy", "remove", "pause", "rename",
+            "kill",
+        ] {
+            assert!(!is_noise(action), "{action}");
+        }
+    }
+
+    #[test]
+    fn events_serialise_with_a_kind_tag() {
+        let e = MonitorEvent::Changed {
+            id: "1a2b".into(),
+            action: "start".into(),
+            name: Some("web".into()),
+            time: Some(1),
+        };
+        let json = serde_json::to_value(&e).unwrap();
+        assert_eq!(json["kind"], "changed");
+        assert_eq!(json["action"], "start");
+        let json = serde_json::to_value(MonitorEvent::Connected).unwrap();
+        assert_eq!(json, serde_json::json!({ "kind": "connected" }));
     }
 }

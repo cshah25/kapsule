@@ -29,12 +29,12 @@ tokio = { version = "1", features = ["full"] }
 # Docker/Podman API client
 bollard = "0.18"
 
-# System monitoring
-sysinfo = "0.33"
-
 # Error handling
-anyhow = "1"
 thiserror = "2"
+
+# TypeScript bindings for the types shared with the frontend.
+# Generated into ../src/lib/bindings by `cargo test` (see .cargo/config.toml).
+ts-rs = "12"
 dirs = "5"
 futures-util = "0.3"
 reqwest = { version = "0.11", features = ["json"] }

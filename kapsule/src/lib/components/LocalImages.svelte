@@ -6,10 +6,10 @@
    * user remove images or clean up unused ones. Stays current through the
    * engine monitor's image and container events.
    */
-  import { invoke } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
   import { onMount, untrack } from "svelte";
   import type { LocalImage } from "$lib/types";
-  import { activeEngine } from "$lib/stores/engine";
+  import { engine } from "$lib/stores/engine.svelte";
   import { monitor } from "$lib/stores/monitor.svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import { openWizard } from "$lib/stores/ui.svelte";
@@ -46,13 +46,13 @@
   let fetchSeq = 0;
 
   async function fetchImages() {
-    if (!$activeEngine) {
+    if (!engine.active) {
       isLoading = false;
       return;
     }
     const seq = ++fetchSeq;
     try {
-      const list = await invoke<LocalImage[]>("list_images");
+      const list = await api.listImages();
       if (seq !== fetchSeq) return;
       images = list;
       loadError = null;
@@ -63,7 +63,7 @@
     isLoading = false;
 
     // Can be slow on busy engines, so it doesn't hold up the list
-    invoke<number | null>("images_disk_usage")
+    api.imagesDiskUsage()
       .then((usage) => {
         if (seq === fetchSeq) diskUsage = usage;
       })
@@ -78,7 +78,7 @@
 
   // Images change on pull/tag/delete; "used by" changes with containers
   $effect(() => {
-    void $activeEngine;
+    void engine.active;
     void monitor.imageRevision;
     void monitor.revision;
     untrack(scheduleFetch);
@@ -146,7 +146,7 @@
     const img = pendingRemove;
     removing = true;
     try {
-      await invoke("remove_image", { id: img.id });
+      await api.removeImage(img.id);
       toast.success(`Removed ${displayName(img)}`);
       pendingRemove = null;
       await fetchImages();
@@ -160,10 +160,7 @@
   async function confirmCleanup() {
     pruning = true;
     try {
-      const report = await invoke<{ images_removed: number; space_reclaimed: number }>(
-        "prune_images",
-        { all: pruneAll },
-      );
+      const report = await api.pruneImages(pruneAll);
       if (report.images_removed === 0) {
         toast.success("Nothing to clean up");
       } else {

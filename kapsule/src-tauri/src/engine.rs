@@ -1,29 +1,42 @@
-/// engine.rs — Dual-engine abstraction layer (Podman / Docker)
-///
-/// On startup, Kapsule probes for available container engine sockets and
-/// reports back to the frontend which engines are available.  The user can
-/// then choose a preferred engine; subsequent Bollard commands will target
-/// the appropriate socket.
+//! engine.rs — Dual-engine abstraction layer (Podman / Docker)
+//!
+//! On startup, Kapsule probes for available container engine sockets and
+//! reports back to the frontend which engines are available.  The user can
+//! then choose a preferred engine; subsequent Bollard commands will target
+//! the appropriate socket.
 
 use bollard::Docker;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use ts_rs::TS;
 
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
 
 /// Which container engine is being used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum Engine {
     Podman,
     Docker,
 }
 
+impl Engine {
+    /// Display name for messages.
+    pub fn label(self) -> &'static str {
+        match self {
+            Engine::Podman => "Podman",
+            Engine::Docker => "Docker",
+        }
+    }
+}
+
 /// Availability status of each engine detected at startup.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct EngineStatus {
     pub podman_available: bool,
     pub docker_available: bool,
@@ -52,14 +65,14 @@ fn podman_socket_candidates() -> Vec<PathBuf> {
 
     // 2. Rootless Podman: /run/user/<uid>/podman/podman.sock
     if let Ok(uid) = resolve_uid() {
-        candidates.push(PathBuf::from(format!("/run/user/{}/podman/podman.sock", uid)));
+        candidates.push(PathBuf::from(format!(
+            "/run/user/{}/podman/podman.sock",
+            uid
+        )));
     }
 
     // 3. Root podman socket
     candidates.push(PathBuf::from("/run/podman/podman.sock"));
-
-    // 4. Last resort
-    candidates.push(PathBuf::from("/run/user/1000/podman/podman.sock"));
 
     candidates.dedup();
     candidates
@@ -74,7 +87,10 @@ fn docker_socket_candidates() -> Vec<PathBuf> {
 
     // 2. Docker Desktop (Linux)
     if let Ok(home) = std::env::var("HOME") {
-        candidates.push(PathBuf::from(format!("{}/.docker/desktop/docker.sock", home)));
+        candidates.push(PathBuf::from(format!(
+            "{}/.docker/desktop/docker.sock",
+            home
+        )));
         candidates.push(PathBuf::from(format!("{}/.docker/run/docker.sock", home)));
     }
 
@@ -134,7 +150,7 @@ fn current_groups() -> Vec<u32> {
         return vec![];
     }
     groups.truncate(n as usize);
-    groups.iter().map(|g| *g as u32).collect()
+    groups // gid_t is u32 on Linux
 }
 
 /// Check if the current user can read/write a socket file.
@@ -154,17 +170,13 @@ fn check_socket_permissions(path: &PathBuf) -> (bool, Option<String>) {
     let groups = current_groups();
 
     // Check: owner match
-    if uid == file_uid {
-        if mode & 0o600 != 0 {
-            return (true, None);
-        }
+    if uid == file_uid && mode & 0o600 != 0 {
+        return (true, None);
     }
 
     // Check: group match (primary or supplementary)
-    if gid == file_gid || groups.contains(&file_gid) {
-        if mode & 0o060 != 0 {
-            return (true, None);
-        }
+    if (gid == file_gid || groups.contains(&file_gid)) && mode & 0o060 != 0 {
+        return (true, None);
     }
 
     // Check: other
@@ -295,7 +307,10 @@ async fn probe_socket(socket_path: &PathBuf) -> ProbeResult {
 
 /// Try each candidate socket in order and return the first one that responds.
 /// Collects diagnostics for all failures.
-async fn probe_candidates(candidates: &[PathBuf], diagnostics: &mut Vec<String>) -> Option<(Docker, PathBuf)> {
+async fn probe_candidates(
+    candidates: &[PathBuf],
+    diagnostics: &mut Vec<String>,
+) -> Option<(Docker, PathBuf)> {
     for path in candidates {
         match probe_socket(path).await {
             ProbeResult::Ok(docker) => return Some((docker, path.clone())),
@@ -333,7 +348,9 @@ fn preferences_path() -> Option<PathBuf> {
 /// file just means "no preference".
 pub fn load_preferred_engine() -> Option<Engine> {
     let contents = std::fs::read_to_string(preferences_path()?).ok()?;
-    serde_json::from_str::<Preferences>(&contents).ok()?.preferred_engine
+    serde_json::from_str::<Preferences>(&contents)
+        .ok()?
+        .preferred_engine
 }
 
 pub fn save_preferred_engine(engine: Engine) -> Result<(), String> {
@@ -341,7 +358,9 @@ pub fn save_preferred_engine(engine: Engine) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let prefs = Preferences { preferred_engine: Some(engine) };
+    let prefs = Preferences {
+        preferred_engine: Some(engine),
+    };
     let json = serde_json::to_string_pretty(&prefs).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| e.to_string())
 }
@@ -393,7 +412,10 @@ pub async fn detect_engines() -> EngineStatus {
 
     eprintln!(
         "[kapsule] Detection result: podman={}, docker={}, active={:?}, diagnostics={}",
-        podman_ok, docker_ok, active_engine, diagnostics.len()
+        podman_ok,
+        docker_ok,
+        active_engine,
+        diagnostics.len()
     );
 
     EngineStatus {
@@ -414,5 +436,7 @@ pub async fn connect(engine: Engine) -> Option<Docker> {
         Engine::Docker => docker_socket_candidates(),
     };
     let mut diag = Vec::new();
-    probe_candidates(&candidates, &mut diag).await.map(|(docker, _)| docker)
+    probe_candidates(&candidates, &mut diag)
+        .await
+        .map(|(docker, _)| docker)
 }

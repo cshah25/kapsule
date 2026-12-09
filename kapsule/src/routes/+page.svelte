@@ -8,16 +8,17 @@
   import VesselCard from "$lib/components/VesselCard.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
   import TerminalOverlay from "$lib/components/TerminalOverlay.svelte";
-  import { engineStatus, activeEngine, engineLoading, detectEngines } from "$lib/stores/engine";
+  import { engine, detectEngines } from "$lib/stores/engine.svelte";
   import { uiState } from "$lib/stores/ui.svelte";
   import { toast } from "$lib/stores/toast.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import * as api from "$lib/api";
+  import type { CommandError } from "$lib/api";
   import { monitor } from "$lib/stores/monitor.svelte";
   import { onMount, untrack } from "svelte";
 
   let vessels = $state<VesselInfo[]>([]);
   let isLoading = $state(true);
-  let loadError = $state<string | null>(null);
+  let loadError = $state<CommandError | null>(null);
   let activeTerminalId = $state<string | null>(null);
   let activeTerminalName = $state<string | null>(null);
   let terminalMode = $state<TerminalMode>("logs");
@@ -33,20 +34,20 @@
   let fetchSeq = 0;
 
   async function fetchVessels() {
-    if (!$activeEngine) {
+    if (!engine.active) {
       // Engine detection finished but none is selected
-      if ($engineStatus !== null) isLoading = false;
+      if (engine.status !== null) isLoading = false;
       return;
     }
     const seq = ++fetchSeq;
     try {
-      const newVessels = await invoke<VesselInfo[]>("list_vessels");
+      const newVessels = await api.listVessels();
       if (seq !== fetchSeq) return;
       vessels = newVessels;
       loadError = null;
     } catch (err) {
       if (seq !== fetchSeq) return;
-      loadError = String(err);
+      loadError = api.toCommandError(err);
     }
     isLoading = false;
   }
@@ -62,8 +63,8 @@
   // Refetch when the engine changes or the monitor reports a change.
   // No polling: the backend pushes container events as they happen.
   $effect(() => {
-    void $activeEngine;
-    void $engineStatus;
+    void engine.active;
+    void engine.status;
     void monitor.revision;
     // A disconnect refetches too, so the failure surfaces in the banner
     void monitor.connected;
@@ -98,12 +99,18 @@
     return vessels.find((v) => v.id === id)?.name || id.slice(0, 12);
   }
 
-  async function vesselAction(id: string, command: string, busyLabel: string, doneVerb: string, failVerb: string) {
+  async function vesselAction(
+    id: string,
+    action: (id: string) => Promise<void>,
+    busyLabel: string,
+    doneVerb: string,
+    failVerb: string,
+  ) {
     if (busy[id]) return;
     const name = nameOf(id);
     busy[id] = busyLabel;
     try {
-      await invoke(command, { id });
+      await action(id);
       toast.success(`${name} ${doneVerb}`);
       await fetchVessels();
     } catch (err) {
@@ -113,9 +120,9 @@
     }
   }
 
-  const handleStart = (id: string) => vesselAction(id, "start_vessel", "Starting…", "started", "start");
-  const handleResume = (id: string) => vesselAction(id, "resume_vessel", "Resuming…", "resumed", "resume");
-  const handleStop = (id: string) => vesselAction(id, "stop_vessel", "Stopping…", "stopped", "stop");
+  const handleStart = (id: string) => vesselAction(id, api.startVessel, "Starting…", "started", "start");
+  const handleResume = (id: string) => vesselAction(id, api.resumeVessel, "Resuming…", "resumed", "resume");
+  const handleStop = (id: string) => vesselAction(id, api.stopVessel, "Stopping…", "stopped", "stop");
 
   function handleDeleteRequest(id: string) {
     pendingDeleteId = id;
@@ -128,7 +135,7 @@
     const name = pendingDeleteName;
     isDeleting = true;
     try {
-      const warning = await invoke<string | null>("delete_vessel", { id });
+      const warning = await api.deleteVessel(id);
       if (warning) {
         toast.error(warning);
       } else {
@@ -158,7 +165,7 @@
   /** Re-probe sockets (e.g. after fixing permissions or starting the daemon) without restarting the app. */
   async function retryDetection() {
     await detectEngines();
-    // Same engine as before won't re-trigger the $activeEngine effect, so refresh explicitly
+    // Same engine as before won't re-trigger the engine.active effect, so refresh explicitly
     await fetchVessels();
   }
 
@@ -184,9 +191,9 @@
     <div>
       <h1 class="text-lg font-semibold">Vessels</h1>
       <p class="text-xs text-[var(--color-kap-muted)] mt-0.5">
-        {#if $activeEngine}
-          Engine: <span class="capitalize font-medium text-[var(--color-kap-accent)]">{$activeEngine}</span>
-          {#if $activeEngine === "podman"}
+        {#if engine.active}
+          Engine: <span class="capitalize font-medium text-[var(--color-kap-accent)]">{engine.active}</span>
+          {#if engine.active === "podman"}
             · rootless
           {/if}
         {:else}
@@ -204,7 +211,7 @@
   </div>
 
   <!-- Engine warning banner -->
-  {#if !$activeEngine && $engineStatus !== null}
+  {#if !engine.active && engine.status !== null}
     <div class="kap-card p-4 flex flex-col gap-3"
          style="border-color: var(--color-kap-warning); background: color-mix(in srgb, var(--color-kap-warning) 8%, var(--color-kap-surface));">
       <div class="flex items-center gap-3">
@@ -215,8 +222,8 @@
         <p class="text-xs font-medium text-[var(--color-kap-warning)]">
           No container engine detected
         </p>
-        <button class="btn btn-ghost text-xs py-1 px-2.5 ml-auto shrink-0" onclick={retryDetection} disabled={$engineLoading}>
-          {#if $engineLoading}
+        <button class="btn btn-ghost text-xs py-1 px-2.5 ml-auto shrink-0" onclick={retryDetection} disabled={engine.loading}>
+          {#if engine.loading}
             <span class="w-3 h-3 rounded-full border-2 border-current/30 border-t-current animate-spin"></span>
             Detecting…
           {:else}
@@ -224,9 +231,9 @@
           {/if}
         </button>
       </div>
-      {#if $engineStatus.diagnostics && $engineStatus.diagnostics.length > 0}
+      {#if engine.status.diagnostics && engine.status.diagnostics.length > 0}
         <div class="flex flex-col gap-2 pl-7">
-          {#each $engineStatus.diagnostics as hint}
+          {#each engine.status.diagnostics as hint}
             <div class="text-xs text-[var(--color-kap-text-dim)] bg-[var(--color-kap-surface2)] rounded-lg px-3 py-2 font-mono leading-relaxed"
                  style="word-break: break-word;">
               {hint}
@@ -242,7 +249,7 @@
   {/if}
 
   <!-- Engine unreachable banner (vessels below, if any, are the last known state) -->
-  {#if loadError && $activeEngine}
+  {#if loadError && engine.active}
     <div class="kap-card p-4 flex items-start gap-3"
          style="border-color: var(--color-kap-destruct); background: color-mix(in srgb, var(--color-kap-destruct) 8%, var(--color-kap-surface));">
       <svg class="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-kap-destruct)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -250,12 +257,16 @@
       </svg>
       <div class="flex flex-col gap-1 min-w-0">
         <p class="text-xs font-medium text-[var(--color-kap-destruct)]">
-          Couldn't load vessels from <span class="capitalize">{$activeEngine}</span> — is the daemon running? Kapsule reconnects automatically when it's back.
+          {#if loadError.kind === "engine_unreachable"}
+            Couldn't reach <span class="capitalize">{engine.active}</span> — is the daemon running? Kapsule reconnects automatically when it's back.
+          {:else}
+            Couldn't load vessels from <span class="capitalize">{engine.active}</span>.
+          {/if}
         </p>
-        <p class="text-xs font-mono text-[var(--color-kap-text-dim)]" style="word-break: break-word;">{loadError}</p>
+        <p class="text-xs font-mono text-[var(--color-kap-text-dim)]" style="word-break: break-word;">{loadError.message}</p>
       </div>
-      <button class="btn btn-ghost text-xs py-1 px-2.5 ml-auto shrink-0" onclick={retryDetection} disabled={$engineLoading}>
-        {#if $engineLoading}
+      <button class="btn btn-ghost text-xs py-1 px-2.5 ml-auto shrink-0" onclick={retryDetection} disabled={engine.loading}>
+        {#if engine.loading}
           <span class="w-3 h-3 rounded-full border-2 border-current/30 border-t-current animate-spin"></span>
           Detecting…
         {:else}
